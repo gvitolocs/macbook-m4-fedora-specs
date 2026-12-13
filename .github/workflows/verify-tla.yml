@@ -1,0 +1,64 @@
+name: Formal Verification (TLA++ in Rust)
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-tlaplusplus:
+    name: Build TLA++ (Rust, 16GB VM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout zoratu/tlaplusplus
+        uses: actions/checkout@v4
+        with:
+          repository: zoratu/tlaplusplus
+          path: tlaplusplus
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tlaplusplus
+
+      - name: Build tlaplusplus release binary
+        working-directory: tlaplusplus
+        run: cargo build --release --bin tlaplusplus
+
+      - name: Upload tlaplusplus binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: tlaplusplus-linux-x86_64
+          path: tlaplusplus/target/release/tlaplusplus
+          retention-days: 1
+
+  verify:
+    name: Verify ${{ matrix.spec }} (16GB VM)
+    needs: build-tlaplusplus
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        spec:
+          - ThreeFingerXMirror
+          - FullscreenSpaces
+          - SlideOverviewPreemption
+    steps:
+      - name: Checkout specs repo
+        uses: actions/checkout@v4
+
+      - name: Download tlaplusplus binary
+        uses: actions/download-artifact@v4
+        with:
+          name: tlaplusplus-linux-x86_64
+          path: ./bin
+
+      - name: Run TLA++ model checker
+        run: |
+          chmod +x ./bin/tlaplusplus ./scripts/verify.sh
+          ./scripts/verify.sh "${{ matrix.spec }}" ./bin/tlaplusplus
