@@ -122,7 +122,7 @@ FingerLift(s) ==
     /\ s \in active
     /\ LET newActive == active \ {s}
            stayThree == IF LatchOnLift
-                        THEN inThree /\ (Cardinality(newActive) >= 2)
+                        THEN inThree /\ (newActive # {})
                         ELSE inThree /\ (Cardinality(newActive) = 3)
            newAbsX == IF newActive = {} THEN 0
                       ELSE IF CleanAbsX THEN emitX[MinSlot(newActive)]
