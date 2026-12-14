@@ -1,22 +1,30 @@
-# MacBook Air M4 (Aurora Fedora 45) — Formal Verification with TLA++ (Rust)
+# MacBook Air M4 · Aurora / KWin model checks
 
-Formal **TLA+ specifications** and **safety/liveness properties** verified with [**TLA++ (`tlaplusplus`)**](https://github.com/zoratu/tlaplusplus) — the Rust TLA+ model checker — running on parallel **16 GB RAM GitHub Actions VMs** on every branch.
+Run the four TLA+ modules with the pinned Rust [TLA++ checker](https://github.com/zoratu/tlaplusplus).
+Each job checks a proposed or intended behavior and a separate regression configuration.
+The pointer regression describes the installed service at review time. A green run
+requires that configuration to **fail OneFingerDirection**. Deploying a fix is separate.
 
-Each specification models a real concurrency / state-machine bug discovered and fixed on the MacBook Air 13" M4 (Aurora Fedora 45, KDE Plasma 6.8 Wayland), paired with:
-1. **Fixed model (`*.cfg`)** — verified to hold **zero violations** across the entire reachable state space.
-2. **Bug-reproduction model (`*_Buggy.cfg`)** — verified to **produce a counterexample (`violation=true`)**, proving the invariants and temporal properties are non-vacuous and catch the exact bugs seen in production.
+## Model boundaries
 
-## Specifications & Properties
+| Model | Input files and behavior |
+| --- | --- |
+| PointerDirection | apple-mtp-3f-invert, process_frame. Each report samples 0–4 contacts, a possibly lingering tripletap bit and signed horizontal motion. The proposed policy remembers a swipe through a one-contact bounce but applies mirroring only with two or more contacts. A full lift resets history. Fresh two-finger scroll passes through. |
+| ThreeFingerXMirror | Same proxy, coordinate layer. Three slots, uniform unit steps, physical −2…2, padded −8…8, rounded 1.35× displacement. Checks primary-slot agreement, clamping, staggered lifts and idle cleanup through one mirror segment and its single-contact release. Absolute offsets can persist for continuity. Re-entry is checked for direction only in PointerDirection. |
+| FullscreenSpaces | fullscreen-spaces/contents/code/main.js. Eligible primary windows, explicit fullscreen versus maximize, excluded overlays, desktop changes, grace expiry and prune retry. Assumes fair timers, abstracts desktop fallback to the primary and treats manual creation plus selection as atomic. Hover eligibility is represented by the fullscreen flag. |
+| SlideOverviewPreemption | slide-gesture-fix and threefingeroverview contents/ui/main.qml. Models a stale helper, Slide tail, committed up swipe, preemption, successful open and reload, including safety reload racing the open. Assumes successful D-Bus calls and fair progress. Retry exhaustion, rendering and exact timing are outside the model. |
 
-| Specification | Real Component | Verified Properties | Bug Caught by `*_Buggy.cfg` |
-|---|---|---|---|
-| [`specs/ThreeFingerXMirror.tla`](specs/ThreeFingerXMirror.tla) | `/usr/local/bin/apple-mtp-3f-invert` | `NoTouchJump`, `NoClampingWall`, `NoStaggeredLiftReversal`, `OneFingerVerbatim`, `CleanIdleReset` | Clamping wall on staggered right-half swipes, `ABS_X` handoff jump, and `3→2` lift direction reversal |
-| [`specs/FullscreenSpaces.tla`](specs/FullscreenSpaces.tla) | `fullscreen-spaces` KWin script + `dodgewindows` panels | `AlwaysAtLeastOneDesktop`, `OverlayNeverCreatesSpace`, `MaximizedSpaceAllowsHover`, `NoPermanentOrphanDesktop` (liveness) | 8s creation grace-period timer drop leaving permanent empty desktops, and `fullScreen=true` blocking panel hover |
-| [`specs/SlideOverviewPreemption.tla`](specs/SlideOverviewPreemption.tla) | `threefingeroverview` SceneEffect + `SlideEffect` preemption | `SingleFullScreenEffect`, `SlideEventuallyReloaded` (liveness), `UpSwipeOpensOverview` (liveness) | Rapid `KWin reconfigure` making declarative `slide-gesture-fix` stale and blocking Overview after horizontal swipes |
+Run **bash scripts/source-check.sh** on the Mac to compare the service, proxy, scripts,
+effect, metadata, configuration and QML files against [the reviewed hashes](sources.sha256).
+The legacy three-finger-overview script was disabled. Its files are tracked for drift.
+Supporting UI files do not each have a separate behavioral model. Hashes detect edits,
+not semantic equivalence. No device input or user configuration is uploaded.
 
-## How Branch Verification Works
+## Reproduce
 
-Every push to any branch triggers [`.github/workflows/verify-tla.yml`](.github/workflows/verify-tla.yml), which:
-1. Builds `tlaplusplus` (Rust, release mode) with Cargo caching.
-2. Fans out a parallel matrix of **16 GB RAM Linux VMs** (`ubuntu-latest`), one per specification.
-3. Runs `tlaplusplus run-tla` with `--queue-memory-ceiling-pct 80` on both the fixed `.cfg` (asserting `violation=false`) and the buggy `.cfg` (asserting `violation=true`).
+From the repository root run **bash scripts/verify.sh PointerDirection /path/to/tlaplusplus**.
+Substitute any module in the table. The workflow runs each on a separate Ubuntu runner.
+The positive run must finish with an empty queue and no violation. Each negative
+run must yield a counterexample. A combined negative configuration can stop at its
+first failing property. These are finite model checks, not proofs of the installed
+Python, JavaScript, QML, kernel events, or arbitrary hardware input.

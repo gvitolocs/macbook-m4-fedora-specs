@@ -56,7 +56,7 @@ Init ==
     /\ prunePending = FALSE
 
 \* User maximizes a window on Primary -> creates a Space desktop unless it is an overlay app
-MaximizeWindow(w) ==
+EnterSpace(w, explicitFS) ==
     /\ w \in Windows
     /\ winDesk[w] = Primary
     /\ ~winMax[w]
@@ -69,12 +69,12 @@ MaximizeWindow(w) ==
            \E d \in (Desktops \ existing) :
                /\ existing' = existing \cup {d}
                /\ current' = d
-               /\ grace' = grace \cup {d}
+               /\ grace' = {d}
                /\ winDesk' = [winDesk EXCEPT ![w] = d]
-               /\ winMax' = [winMax EXCEPT ![w] = TRUE]
-               /\ winFS' = [winFS EXCEPT ![w] = ~KeepMaximizedForHover]
-               /\ winSpaceMax' = [winSpaceMax EXCEPT ![w] = TRUE]
-               /\ UNCHANGED prunePending
+               /\ winMax' = [winMax EXCEPT ![w] = ~explicitFS]
+               /\ winFS' = [winFS EXCEPT ![w] = explicitFS \/ ~KeepMaximizedForHover]
+               /\ winSpaceMax' = [winSpaceMax EXCEPT ![w] = ~explicitFS]
+               /\ prunePending' = TRUE
 
 \* User opens a new empty desktop manually in Overview (starts in 8s grace period)
 CreateEmptyInOverview ==
@@ -88,7 +88,7 @@ CreateEmptyInOverview ==
 \* User unmaximizes a Space window -> returns to Primary and arms prune
 UnmaximizeSpaceWindow(w) ==
     /\ w \in Windows
-    /\ winSpaceMax[w]
+    /\ (winSpaceMax[w] \/ winFS[w])
     /\ winDesk[w] \in (existing \ {Primary})
     /\ LET sp == winDesk[w]
        IN /\ winDesk' = [winDesk EXCEPT ![w] = Primary]
@@ -97,7 +97,8 @@ UnmaximizeSpaceWindow(w) ==
           /\ winSpaceMax' = [winSpaceMax EXCEPT ![w] = FALSE]
           /\ current' = IF current = sp THEN Primary ELSE current
           /\ prunePending' = TRUE
-          /\ UNCHANGED <<existing, grace>>
+          /\ grace' = {}
+          /\ UNCHANGED existing
 
 \* User closes a window -> arms prune
 CloseWindow(w) ==
@@ -109,7 +110,8 @@ CloseWindow(w) ==
           /\ winFS' = [winFS EXCEPT ![w] = FALSE]
           /\ winSpaceMax' = [winSpaceMax EXCEPT ![w] = FALSE]
           /\ prunePending' = TRUE
-          /\ UNCHANGED <<existing, current, grace>>
+          /\ grace' = grace \ {d}
+          /\ UNCHANGED <<existing, current>>
 
 \* User switches virtual desktop (in fixed model, triggers prune check)
 SwitchDesktop(d) ==
@@ -138,7 +140,7 @@ RunPrune ==
           /\ UNCHANGED <<winDesk, winMax, winFS, winSpaceMax>>
 
 Next ==
-    \/ \E w \in Windows : MaximizeWindow(w)
+    \/ \E w \in Windows : \E f \in BOOLEAN : EnterSpace(w, f)
     \/ CreateEmptyInOverview
     \/ \E w \in Windows : UnmaximizeSpaceWindow(w)
     \/ \E w \in Windows : CloseWindow(w)
@@ -157,6 +159,7 @@ LiveSpec == Spec /\ Fairness
 \* ---- Safety Invariants ----
 
 TypeOK ==
+    /\ \A w \in Windows : winDesk[w] \in (existing \cup {"closed"})
     /\ existing \subseteq Desktops
     /\ current \in existing
     /\ grace \subseteq existing

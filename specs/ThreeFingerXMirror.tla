@@ -1,20 +1,10 @@
 ------------------------ MODULE ThreeFingerXMirror ------------------------
 EXTENDS Integers, FiniteSets
 
-(*
-  Formal model of /usr/local/bin/apple-mtp-3f-invert (Apple MTP multi-touch
-  3-finger horizontal X-mirror proxy).
-
-  Captures:
-  - 3 multi-touch slots (0, 1, 2) landing in any order (simultaneous or staggered)
-  - Horizontal motion in discrete steps (left = -Step, right = +Step)
-  - 1-finger cursor movement (must pass through verbatim)
-  - 3-finger horizontal mirroring with optional:
-      * PaddedBounds: virtual X range padded beyond physical pad so swipes never clamp
-      * LatchOnLift:  keep in_three latched while >=2 fingers remain down (prevents
-                      3->2->0 lift reversal and 120Hz 3->2->3 bounce reversal)
-      * CleanAbsX:    derive ABS_X from primary active slot's emitted X during 3F
-*)
+(* Bounded coordinate model for one mirrored segment and its release.
+   PointerDirection covers repeated re-entry and arbitrary contact-count changes.
+   Normalize the pad to -2..2. Rounded 1.35x displacement for |dx|=0..4
+   is 0,1,3,4,5. Positions after release retain a continuity offset. *)
 
 CONSTANTS
     Slots,          \* e.g. {0, 1, 2}
@@ -26,6 +16,7 @@ CONSTANTS
     CleanAbsX       \* fixed: TRUE, buggy: FALSE
 
 VARIABLES
+    released,       \* post-swipe single-contact phase
     active,         \* SUBSET Slots currently touching
     rawX,           \* [Slots -> Int] raw physical X when active
     emitX,          \* [Slots -> Int] emitted virtual X when active
@@ -38,7 +29,7 @@ VARIABLES
     jumpDetected,   \* BOOLEAN: true if any active slot or ABS_X jumped > 2 units
     lastDir         \* -1 (left), 0 (none), 1 (right) raw swipe direction in 3F
 
-vars == <<active, rawX, emitX, anchorRaw, anchorOut, inThree, absX,
+vars == <<released, active, rawX, emitX, anchorRaw, anchorOut, inThree, absX,
           clamped, reversedOnLift, jumpDetected, lastDir>>
 
 Clamp(v, lo, hi) == IF v < lo THEN lo ELSE IF v > hi THEN hi ELSE v
@@ -48,7 +39,13 @@ MinSlot(S) == CHOOSE s \in S : \A t \in S : s <= t
 
 ZeroMap == [s \in Slots |-> 0]
 
+Gain(d) ==
+    LET a == Abs(d)
+        g == IF a <= 1 THEN a ELSE a + 1
+    IN IF d < 0 THEN -g ELSE g
+
 Init ==
+    /\ released = FALSE
     /\ active = {}
     /\ rawX = ZeroMap
     /\ emitX = ZeroMap
@@ -63,6 +60,8 @@ Init ==
 
 \* A finger lands on an inactive slot at any valid physical X coordinate
 FingerLand(s, x) ==
+    /\ ~released
+    /\ UNCHANGED released
     /\ s \notin active
     /\ x \in PhysMin..PhysMax
     /\ LET newActive == active \cup {s}
@@ -87,13 +86,14 @@ FingerLand(s, x) ==
 
 \* All currently active fingers move together by dx \in {-1, 1} (within physical pad)
 MoveAll(dx) ==
+    /\ UNCHANGED released
     /\ active # {}
     /\ dx \in {-1, 1}
     /\ \A s \in active : (rawX[s] + dx) \in PhysMin..PhysMax
     /\ LET newRaw == [s \in Slots |-> IF s \in active THEN rawX[s] + dx ELSE rawX[s]]
            candEmit == [s \in Slots |->
                IF s \notin active THEN emitX[s]
-               ELSE IF inThree THEN anchorOut[s] - (newRaw[s] - anchorRaw[s])
+               ELSE IF inThree THEN anchorOut[s] - Gain(newRaw[s] - anchorRaw[s])
                ELSE emitX[s] + dx]
            newEmit == [s \in Slots |->
                IF s \notin active THEN emitX[s]
@@ -122,7 +122,7 @@ FingerLift(s) ==
     /\ s \in active
     /\ LET newActive == active \ {s}
            stayThree == IF LatchOnLift
-                        THEN inThree /\ (newActive # {})
+                        THEN inThree /\ (Cardinality(newActive) >= 2)
                         ELSE inThree /\ (Cardinality(newActive) = 3)
            newAbsX == IF newActive = {} THEN 0
                       ELSE IF CleanAbsX THEN emitX[MinSlot(newActive)]
@@ -130,7 +130,8 @@ FingerLift(s) ==
            \* A real ABS_X jump occurs when ABS_X diverges from the remaining primary MT slot's
            \* emitted coordinate (causing libinput MT-vs-ST mismatch / touch-jump discard).
            liftJump == (newActive # {}) /\ (Abs(newAbsX - emitX[MinSlot(newActive)]) > 0)
-       IN /\ active' = newActive
+       IN /\ released' = (inThree /\ Cardinality(newActive) = 1)
+          /\ active' = newActive
           /\ inThree' = stayThree
           /\ absX' = newAbsX
           /\ jumpDetected' = (jumpDetected \/ liftJump)
@@ -158,6 +159,7 @@ Spec == Init /\ [][Next]_vars
 \* ---- Invariants ----
 
 TypeOK ==
+    /\ released \in BOOLEAN
     /\ active \subseteq Slots
     /\ inThree \in BOOLEAN
     /\ clamped \in BOOLEAN
@@ -165,8 +167,8 @@ TypeOK ==
     /\ jumpDetected \in BOOLEAN
     /\ lastDir \in {-1, 0, 1}
 
-\* 1. Never triggers a libinput touch-jump discard (>2 units in a single frame)
-NoTouchJump == ~jumpDetected
+\* 1. Bound modeled steps and check primary-slot agreement (>2 units in a single frame)
+NoTouchJump == ~jumpDetected /\ (active # {} => absX = emitX[MinSlot(active)])
 
 \* 2. Never slams into the virtual X clamp wall during 3-finger swipes
 NoClampingWall == ~clamped
@@ -176,11 +178,11 @@ NoStaggeredLiftReversal == ~reversedOnLift
 
 \* 4. Pure 1-finger cursor movement (when not coming off a 3F swipe) is 100% verbatim
 OneFingerVerbatim ==
-    (Cardinality(active) = 1 /\ lastDir = 0) =>
+    (Cardinality(active) = 1 /\ ~released) =>
         \A s \in active : emitX[s] = rawX[s] /\ absX = rawX[s]
 
 \* 5. Idle trackpad cleanly resets all 3-finger state
 CleanIdleReset ==
-    (active = {}) => (~inThree /\ lastDir = 0 /\ absX = 0)
+    (active = {}) => (~inThree /\ ~released /\ lastDir = 0 /\ absX = 0)
 
 =============================================================================

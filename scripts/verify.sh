@@ -36,6 +36,8 @@ if ! grep -qE '^violation=false' "${FIXED_LOG}"; then
   exit 1
 fi
 
+grep -Eq "^[0-9,]+ states generated, [1-9][0-9,]* distinct states found, 0 states left on queue" "$FIXED_LOG" || { echo "Incomplete state exploration" >&2; exit 1; }
+
 FIXED_STATES="$(grep -E '^[0-9,]+ states generated' "${FIXED_LOG}" | tail -1 || echo 'unknown')"
 
 echo ""
@@ -55,6 +57,11 @@ cat "${BUGGY_LOG}"
 
 if ! grep -qE '^violation=true' "${BUGGY_LOG}"; then
   echo "FAIL: Buggy spec ${SPEC_NAME}_Buggy was expected to trigger violation=true (proving invariants catch the bug), but did not!" >&2
+  exit 1
+fi
+
+if [[ "$SPEC_NAME" == PointerDirection ]] && ! grep -Fq "invariant 'OneFingerDirection' violated" "$BUGGY_LOG"; then
+  echo "Missing installed cursor regression" >&2
   exit 1
 fi
 

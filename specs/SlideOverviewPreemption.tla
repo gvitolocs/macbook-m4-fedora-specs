@@ -7,6 +7,8 @@ EXTENDS Integers
   - threefingeroverview SceneEffect (vertical 3-finger UP Overview)
   - Declarative slide-gesture-fix KWin script (can become stale after rapid KWin reconfigure)
 
+  Committed gestures only. Successful D-Bus calls and eventual slot access assumed.
+  The safety reload may race the pending open.
   Models:
   - Fixed model (SelfHealingInOverview = TRUE): threefingeroverview itself invokes
     unloadEffect("slide") when effect.start() is blocked by SlideEffect, opens Overview,
@@ -47,7 +49,6 @@ HorizontalSwipe ==
 \* SlideEffect's 850ms spring tail finishes naturally
 SlideTailFinishes ==
     /\ fsSlot = "slide"
-    /\ ~upPending
     /\ fsSlot' = "none"
     /\ UNCHANGED <<slideLoaded, scriptStale, upPending, preempted, overviewOpened>>
 
@@ -92,7 +93,6 @@ OverviewCloses ==
 ReloadSlide ==
     /\ preempted
     /\ ~slideLoaded
-    /\ ~upPending
     /\ slideLoaded' = TRUE
     /\ preempted' = FALSE
     /\ UNCHANGED <<fsSlot, scriptStale, upPending, overviewOpened>>
@@ -120,6 +120,7 @@ TypeOK ==
     /\ slideLoaded \in BOOLEAN
     /\ scriptStale \in BOOLEAN
     /\ upPending \in BOOLEAN
+    /\ preempted = (~slideLoaded)
     /\ preempted \in BOOLEAN
     /\ overviewOpened \in BOOLEAN
 
