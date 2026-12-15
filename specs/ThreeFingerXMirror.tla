@@ -130,7 +130,7 @@ FingerLift(s) ==
            \* A real ABS_X jump occurs when ABS_X diverges from the remaining primary MT slot's
            \* emitted coordinate (causing libinput MT-vs-ST mismatch / touch-jump discard).
            liftJump == (newActive # {}) /\ (Abs(newAbsX - emitX[MinSlot(newActive)]) > 0)
-       IN /\ released' = (inThree /\ Cardinality(newActive) = 1)
+       IN /\ released' = IF newActive = {} THEN FALSE ELSE (released \/ (inThree /\ Cardinality(newActive) = 1))
           /\ active' = newActive
           /\ inThree' = stayThree
           /\ absX' = newAbsX
@@ -146,7 +146,7 @@ FingerLift(s) ==
                 /\ emitX' = [emitX EXCEPT ![s] = 0]
                 /\ anchorRaw' = IF stayThree THEN [anchorRaw EXCEPT ![s] = 0] ELSE ZeroMap
                 /\ anchorOut' = IF stayThree THEN [anchorOut EXCEPT ![s] = 0] ELSE ZeroMap
-                /\ lastDir' = lastDir
+                /\ lastDir' = IF Cardinality(newActive) <= 1 THEN 0 ELSE lastDir
           /\ UNCHANGED <<clamped, reversedOnLift>>
 
 Next ==
@@ -176,7 +176,11 @@ NoClampingWall == ~clamped
 \* 3. Uneven 3->2 finger lifts never reverse horizontal swipe direction mid-gesture
 NoStaggeredLiftReversal == ~reversedOnLift
 
-\* 4. Pure 1-finger cursor movement (when not coming off a 3F swipe) is 100% verbatim
+\* 4. 1-finger cursor movement is NEVER inverted, even right after a 3-finger swipe!
+OneFingerNeverInverted ==
+    (Cardinality(active) = 1) => ~inThree
+
+\* 5. Pure 1-finger cursor movement (when not coming off a 3F swipe) is 100% verbatim
 OneFingerVerbatim ==
     (Cardinality(active) = 1 /\ ~released) =>
         \A s \in active : emitX[s] = rawX[s] /\ absX = rawX[s]
